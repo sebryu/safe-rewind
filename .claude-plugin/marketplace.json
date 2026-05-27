@@ -1,0 +1,22 @@
+{
+  "name": "safe-rewind-marketplace",
+  "owner": {
+    "name": "sebryu",
+    "email": "sebryu@gmail.com"
+  },
+  "description": "Non-destructive native rewind for Claude Code — preserves abandoned conversation branches as resumable sessions.",
+  "plugins": [
+    {
+      "name": "safe-rewind",
+      "source": "./plugins/safe-rewind",
+      "description": "Makes Esc-Esc rewind non-destructive: a Stop hook auto-snapshots abandoned branches into fresh resumable sessions. Bundles a recover-rewind skill for manual after-the-fact recovery.",
+      "version": "1.0.0",
+      "author": {
+        "name": "sebryu"
+      },
+      "license": "MIT",
+      "keywords": ["rewind", "session", "fork", "hook", "recovery"],
+      "category": "workflow"
+    }
+  ]
+}

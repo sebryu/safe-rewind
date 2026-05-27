@@ -1,0 +1,11 @@
+{
+  "name": "safe-rewind",
+  "description": "Makes Claude Code's native Esc-Esc rewind non-destructive. A Stop hook auto-snapshots every abandoned branch into a standalone resumable session in the same project directory — the user keeps pressing Esc-Esc exactly as before; no rewinds eat work. Includes a recover-rewind skill for manual recovery of forks created before the hook was installed.",
+  "version": "1.0.0",
+  "author": {
+    "name": "sebryu",
+    "email": "sebryu@gmail.com"
+  },
+  "license": "MIT",
+  "keywords": ["rewind", "session", "fork", "hook", "recovery"]
+}
