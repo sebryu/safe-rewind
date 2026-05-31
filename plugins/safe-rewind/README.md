@@ -35,18 +35,23 @@ Reload after enabling:
 
 ## How it works
 
-Sessions are JSON-Lines at `~/.claude/projects/<project-dir>/<session-id>.jsonl`. Message rows link via `uuid` ← `parentUuid`. A native rewind followed by a new prompt creates a fork: the rewind-point uuid has ≥2 children. The oldest child is the **abandoned** branch (the pre-rewind tip); the newest is the **post-rewind continuation** (currently active).
+Sessions are JSON-Lines at `~/.claude/projects/<project-dir>/<session-id>.jsonl`. Message rows link via `uuid` ← `parentUuid`. A native rewind followed by a new prompt creates a fork: the rewind-point uuid ends up with ≥2 children. The **post-rewind continuation** is the live tail; the **abandoned** branch is the pre-rewind tip that fell off the active thread.
+
+Not every shared parent is a rewind, though. A plain assistant `tool_use` row also has ≥2 children — the continuation assistant row *and* the `tool_result` user row — so "shared parent" alone would misfire and shred a live conversation. The hook discriminates with the **active thread**: walk the file's tail leaf up `parentUuid` to the root. A fork parent is a genuine rewind **iff exactly one of its children lies on that active thread and that child is the newest** — i.e. the live tail goes through the post-rewind branch, and the abandoned (older) branch sits off it. Anything else (tool_use/tool_result siblings, nested or interleaved forks) is skipped — declining to snapshot is always safe; destroying a live continuation is not.
 
 The hook:
 
 1. Reads the transcript via the Stop event payload.
-2. Enumerates fork points: `parentUuid`s shared by ≥2 children, sorted by timestamp.
-3. For each *new* fork (tracked in `~/.claude/safe-rewind-state.json` so it's idempotent):
-   - `head -n` truncates the file just before the post-rewind branch.
+2. Builds the fork set over real message rows only (`user`/`assistant`, non-sidechain), deduped by `uuid`, and computes the active thread once.
+3. Keeps only genuine rewind forks (exactly-one-newest-child-on-active-thread); logs any other ≥2-child parent to stderr and skips it.
+4. For each *new* genuine fork (tracked in `~/.claude/safe-rewind-state.json` so it's idempotent):
+   - `head -n` truncates the file just before the post-rewind (active) branch, leaving the abandoned branch as the snapshot's tail.
    - `jq` rewrites every `sessionId` to a fresh uuid.
    - The output goes to a new `<uuid>.jsonl` in the **same project dir** — so `/resume` finds it automatically.
-4. Verifies the preserved branch's uuid is present in the snapshot; deletes the file if not.
-5. Exits 0 always — failure to snapshot never blocks the Stop event.
+5. Verifies the abandoned branch's uuid **is** present in the snapshot and the active uuid is **absent**; deletes the file if either check fails.
+6. Exits 0 always — failure to snapshot never blocks the Stop event.
+
+The detection logic is covered by `test/test-fork-detection.sh` (false-positive and genuine-rewind cases).
 
 ## State file
 
@@ -61,7 +66,7 @@ jq -r 'to_entries[] | "\(.key) → \(.value | length) preserved fork(s): \(.valu
 
 ## Limitations
 
-- **Multi-rewind at same checkpoint**: only the OLDEST branch per fork point is preserved. If the user rewinds to the same checkpoint three times, intermediate rewound branches are lost.
+- **Multi-rewind at same checkpoint**: one snapshot is written per fork point, and it resumes onto the *most recent* abandoned branch; any earlier abandoned branches at that same checkpoint remain reachable *inside* that snapshot and can be pulled out with `/safe-rewind:recover-rewind`. So nothing is destroyed, but you get one resumable session per checkpoint rather than one per abandoned branch.
 - **Hook timing relies on Stop firing**: if Claude Code is quit immediately after rewinding without typing another prompt + receiving a reply, the abandoned branch sits in the file unsnapshotted. Run the bundled `/safe-rewind:recover-rewind` skill as the fallback.
 - **No title hint on snapshots**: snapshot inherits the original's `aiTitle`/`customTitle`. Use mtime to map state-file entries to snapshot files.
 
@@ -77,14 +82,15 @@ A slash command can't trigger native `Esc Esc` from inside a session (TUI keystr
 
 ## Debug: hook fired but no snapshot appeared
 
-1. **Was there actually a fork?** A rewind not followed by a new prompt does not create a fork.
+1. **Was there actually a *rewind* fork?** A rewind not followed by a new prompt does not create a fork, and a shared parent that is just a `tool_use`/`tool_result` pair is deliberately ignored. Count *message-row* fork points (parents with ≥2 distinct user/assistant children):
    ```bash
-   jq -rs '[.[]|select(.uuid and .parentUuid)|{u:.uuid,p:.parentUuid}]
-           | group_by(.p) | map(select(length>1)) | length' <session.jsonl>
+   jq -rs '[.[]|select((.type=="user" or .type=="assistant") and (.isSidechain//false)==false and (.uuid|type=="string"))]
+           | unique_by(.uuid) | group_by(.parentUuid)
+           | map(select((.[0].parentUuid!=null) and length>1)) | length' <session.jsonl>
    ```
-   `0` = no fork; hook is correct to do nothing.
+   `0` = no candidate fork. A non-zero count still only snapshots the parents that pass the active-thread test — the hook logs `skipped fork parent …` on stderr for the rest.
 
-2. **Was the fork already snapshotted?** Check the state file — the hook is idempotent.
+2. **Was the fork already snapshotted?** Check the state file — the hook is idempotent (keyed by fork-parent uuid).
 
 3. **Did the hook even run?** Add temporary stderr logging at the top of `safe-rewind.sh` (e.g. `echo "fired $(date)" >> /tmp/safe-rewind.log`), reproduce, then `tail /tmp/safe-rewind.log`.
 
