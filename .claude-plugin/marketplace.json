@@ -15,6 +15,8 @@
         "name": "sebryu"
       },
       "license": "MIT",
+      "homepage": "https://github.com/sebryu/safe-rewind/tree/main/plugins/safe-rewind#readme",
+      "repository": "https://github.com/sebryu/safe-rewind",
       "keywords": ["rewind", "session", "fork", "hook", "recovery"],
       "category": "workflow"
     }
